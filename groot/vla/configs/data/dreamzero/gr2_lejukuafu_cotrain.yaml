@@ -1,0 +1,89 @@
+# @package _global_
+#
+# Co-training config for GR2 + lejukuafu.
+# Both embodiments share a single checkpoint; the model dispatches per-embodiment
+# projector / transform based on the `embodiment_tag` stored in each dataset's
+# meta/embodiment.json (gr2 / lejukuafu).
+#
+# The 2x2 grid video layout in DreamTransform automatically pads different
+# camera counts to four slots with black screens, so GR2 (2 cam) and lejukuafu
+# (3 cam) can coexist with a single global `num_views=3` setting.
+#
+# Training subset per embodiment (manipulation only, no head/legs/waist):
+#   gr2       : left/right arm (7+7) + left/right hand   (6+6) = 26-DOF
+#   lejukuafu : left/right arm (7+7) + left/right gripper(1+1) = 16-DOF
+# Both <= 32, so the default max_action_dim=32 from
+# configs/model/dreamzero/transform/dreamzero_cotrain.yaml is sufficient.
+
+defaults:
+  - dreamzero/base_48_wan_fine_aug_relative
+  - _self_
+
+use_global_metadata: false
+relative_action: true
+relative_action_per_horizon: false
+
+# Union of relative sub-key names across the two embodiments. The dataset
+# pipeline only applies relative normalization to keys that actually exist in
+# a given dataset's modality.json, so listing extras here is safe.
+relative_action_keys:
+  - left_arm_qpos
+  - right_arm_qpos
+  - left_hand_qpos      # gr2 only
+  - right_hand_qpos     # gr2 only
+  - left_gripper        # lejukuafu only
+  - right_gripper       # lejukuafu only
+
+max_chunk_size: 5
+dataset_shard_sampling_rate: 0.1
+mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
+single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
+
+# Parent directories. Override via CLI:
+#   gr2_data_root=/abs/path/to/GR2 lejukuafu_data_root=/abs/path/to/lejukuafu
+gr2_data_root: ???
+lejukuafu_data_root: ???
+
+# Mixture weight between GR2 and lejukuafu; tune to balance training time.
+gr2_weight: 1.0
+lejukuafu_weight: 1.0
+
+train_dataset:
+  _target_: ${mixture_dataset_cls}
+  _convert_: object
+  mixture_spec:
+    - dataset_path:
+        gr2:
+          - ${gr2_data_root}/092926d5e59840a2935efc3a2515f293
+          - ${gr2_data_root}/167b536f67db4de998f9ee4118611e54
+          - ${gr2_data_root}/478f93055aaa48029d5e0f3b3be9c061
+          - ${gr2_data_root}/6e275d421e394e03a3dd5cc0783867ef
+          - ${gr2_data_root}/fd53bb497c464ccaa2a703bbd324ca77
+      dataset_weight: ${gr2_weight}
+      distribute_weights: true
+    - dataset_path:
+        lejukuafu:
+          - ${lejukuafu_data_root}/004c5d1f8f2c45c4928f7a21f4b22ac5
+          - ${lejukuafu_data_root}/2bc4dd299cd94ca2b8dc7c830a16b152
+          - ${lejukuafu_data_root}/3d9ae3d079b94db0838c49dbfc8514c7
+          - ${lejukuafu_data_root}/6aac0eb204fc4a45a2504950fdffd827
+      dataset_weight: ${lejukuafu_weight}
+      distribute_weights: true
+
+  dataset_class: ${single_dataset_cls}
+  all_modality_configs: ${modality_configs}
+  all_transforms: ${transforms}
+  metadata_versions: ${metadata_versions}
+  fps: ${fps}
+  dataset_kwargs:
+    video_backend: decord
+    use_global_metadata: ${use_global_metadata}
+    max_chunk_size: ${max_chunk_size}
+    relative_action: ${relative_action}
+    relative_action_keys: ${relative_action_keys}
+    relative_action_per_horizon: ${relative_action_per_horizon}
+  mixture_kwargs:
+    training: true
+    balance_dataset_weights: false
+    seed: 42
+    shard_sampling_rate: ${dataset_shard_sampling_rate}

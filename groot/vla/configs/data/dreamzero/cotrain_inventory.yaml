@@ -1,0 +1,96 @@
+# @package _global_
+# ============================================================================
+# Inventory-driven co-training data config.
+#
+# This file wires the generic DreamZero co-training pipeline to a `datasets:`
+# mapping of robot_model -> dataset_paths. The mapping itself lives in:
+#
+#     groot/vla/configs/data/dreamzero/inventory/<name>.yaml
+#
+# The default inventory is `qinlongros2_lejukuafu`. To point at a different
+# inventory at launch time, override the config group, e.g.:
+#
+#     bash scripts/train/cotrain_inventory_training.sh
+#     # or
+#     torchrun ... data=dreamzero/cotrain_inventory \
+#              data/dreamzero/inventory@_global_=my_other_inventory
+#
+# Nothing below the `datasets:` block usually needs to be edited.
+# ============================================================================
+
+defaults:
+  - dreamzero/base_48_wan_fine_aug_relative
+  - dreamzero/inventory@_global_: all_robots
+  - _self_
+
+use_global_metadata: false
+relative_action: true
+relative_action_per_horizon: false
+
+# Per-joint mode: each robot's modality.json declares multiple sub-keys
+# (left_arm_qpos / right_arm_qpos / ... — see scripts/data/onboard_curated.sh).
+# This list is the UNION of subkeys we want relativised across all robots.
+# The dataset class filters per-dataset: a subkey not present in a given
+# modality.json is silently ignored, so a superset is safe.
+#
+# Excluded on purpose (NOT relativised):
+#   *_gripper            absolute open/close ratio
+#   *_quaternion         no linear delta semantics (fr3)
+#   chassis              mobile-base velocity (astribots1)
+#   robot_vel/_angular   already velocity (cobotmagic, dwheel)
+relative_action_keys:
+  - left_arm_qpos
+  - right_arm_qpos
+  - left_hand_qpos
+  - right_hand_qpos
+  - head_qpos
+  - neck_qpos
+  - waist_qpos
+  - left_leg_qpos
+  - right_leg_qpos
+  - left_leg
+  - right_leg
+  - left_eef
+  - right_eef
+
+max_chunk_size: 5
+dataset_shard_sampling_rate: 0.1
+mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
+single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
+
+train_dataset:
+  _target_: ${mixture_dataset_cls}
+  _convert_: object
+
+  # Expand the inventory mapping into the list-of-dicts that
+  # `from_mixture_spec` expects. Hydra instantiates this nested _target_
+  # first and passes its return value as the `mixture_spec` kwarg.
+  mixture_spec:
+    _target_: groot.vla.data.mixture_utils.build_mixture_spec
+    datasets: ${datasets}
+    distribute_weights: true
+
+  dataset_class: ${single_dataset_cls}
+  all_modality_configs: ${modality_configs}
+  all_transforms: ${transforms}
+  metadata_versions: ${metadata_versions}
+  fps: ${fps}
+  dataset_kwargs:
+    video_backend: decord
+    use_global_metadata: ${use_global_metadata}
+    max_chunk_size: ${max_chunk_size}
+    relative_action: ${relative_action}
+    relative_action_keys: ${relative_action_keys}
+    relative_action_per_horizon: ${relative_action_per_horizon}
+    # Must be >= max(episode_length) across the whole inventory, otherwise the
+    # `if curr > cutoffs[idx]` loop in
+    # `ShardedLeRobotSubLangSingleActionChunkDatasetDROID.generate_shards` can
+    # only advance one shard per trajectory, miss cutoffs, and trigger
+    # `AssertionError: Number of shards not equal to the number of cutoffs`.
+    # Current global max episode length is 22786 (genie1), so 30000 is safe.
+    num_steps_per_shard: 6000
+  mixture_kwargs:
+    training: true
+    balance_dataset_weights: false
+    seed: 42
+    shard_sampling_rate: ${dataset_shard_sampling_rate}

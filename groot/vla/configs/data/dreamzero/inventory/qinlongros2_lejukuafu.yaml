@@ -1,0 +1,39 @@
+# @package _global_
+# ============================================================================
+# Data inventory: robot model -> dataset paths
+# ============================================================================
+#
+# This file is the ONLY place you edit when adding / removing datasets.
+# Each top-level key under `datasets` is an embodiment tag that must be
+# registered in both:
+#   * groot/vla/data/schema/embodiment_tags.py
+#   * groot/vla/configs/data/dreamzero/base_48_wan_fine_aug_relative.yaml
+#     (needs a modality_config_<tag> + transform_<tag> + entries in
+#      `modality_configs`, `transforms`, `metadata_versions`, `fps`)
+#
+# Registered tags right now: qinlongros2, lejukuafu, gr2, yam, agibot, oxe_droid.
+#
+# Notes:
+#   * Paths are absolute and can live under *different* roots — mix freely.
+#   * Each path must point to a FOLDER that already contains
+#       meta/  data/  videos/
+#     i.e. a dataset that's been converted by `scripts/data/convert_lerobot_to_gear.py`.
+#   * `weight` is optional (default 1.0). It controls how often this robot's
+#     samples appear in a batch relative to the others.
+#   * Comment out an entry or set `paths: []` to skip a robot without deleting config.
+# ============================================================================
+
+datasets:
+  qinlongros2:
+    weight: 1.0
+    paths:
+      - /workspace/DreamZero2.0/dreamzero/dataset/0401data_test_link/QinLongROS2/8a8855731a884edcb34e86eeb887871e
+      - /workspace/DreamZero2.0/dreamzero/dataset/0401data_test_link/QinLongROS2/a80c011967e5430e84ee99c6dc210ffb
+
+  lejukuafu:
+    weight: 1.0
+    paths:
+      - /workspace/DreamZero2.0/dreamzero/dataset/0401data_test_link/lejukuafu/004c5d1f8f2c45c4928f7a21f4b22ac5
+      - /workspace/DreamZero2.0/dreamzero/dataset/0401data_test_link/lejukuafu/2bc4dd299cd94ca2b8dc7c830a16b152
+      - /workspace/DreamZero2.0/dreamzero/dataset/0401data_test_link/lejukuafu/3d9ae3d079b94db0838c49dbfc8514c7
+      - /workspace/DreamZero2.0/dreamzero/dataset/0401data_test_link/lejukuafu/6aac0eb204fc4a45a2504950fdffd827

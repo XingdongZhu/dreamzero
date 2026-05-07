@@ -1,0 +1,1071 @@
+# @package _global_
+
+# Assume `model_specific_transform` is defined in the model config file
+
+################################################################################
+# Normalization Statistics
+# By default, we compute the normalization statistics for the datasets actually
+# used in the mixture. If you want to use the global metadata, set this to true.
+################################################################################
+
+use_global_metadata: false
+
+################################################################################
+# Dimension Information
+################################################################################
+
+num_frames: 49
+action_horizon: 48
+state_horizon: 1
+
+# image_resolution_width: 832
+# image_resolution_height: 480
+
+image_resolution_width: 480
+image_resolution_height: 256
+
+image_resolution_width_single_frame: 256
+image_resolution_height_single_frame: 256
+
+################################################################################
+# Anchored Video Transforms
+################################################################################
+totensor_cfg: &totensor_cfg
+  _target_: groot.vla.data.transform.VideoToTensor
+  apply_to: ???
+
+crop_cfg: &crop_cfg
+  _target_: groot.vla.data.transform.VideoCrop
+  apply_to: ???
+  scale: 0.95
+  mode: random
+
+
+resize_cfg: &resize_cfg
+  _target_: groot.vla.data.transform.VideoResize
+  apply_to: ???
+  height: ${image_resolution_height}
+  width: ${image_resolution_width}
+  interpolation: linear
+
+resize_cfg_single_frame: &resize_cfg_single_frame
+  _target_: groot.vla.data.transform.VideoResize
+  apply_to: ???
+  height: ${image_resolution_height_single_frame}
+  width: ${image_resolution_width_single_frame}
+  interpolation: linear
+
+color_jitter_cfg: &color_jitter_cfg
+  _target_: groot.vla.data.transform.VideoColorJitter
+  apply_to: ???
+  brightness: 0.3
+  contrast: 0.4
+  saturation: 0.5
+  hue: 0.08
+
+random_grayscale_cfg: &random_grayscale_cfg
+  _target_: groot.vla.data.transform.VideoRandomGrayscale
+  apply_to: ???
+  p: 0.1
+
+random_posterize_cfg: &random_posterize_cfg
+  _target_: groot.vla.data.transform.VideoRandomPosterize
+  apply_to: ???
+  bits: 4
+  p: 0.1
+
+normalize_cfg: &normalize_cfg
+  _target_: groot.vla.data.transform.VideoNormalize
+  apply_to: ???
+  mean: [0.5, 0.5, 0.5]
+  std: [0.5, 0.5, 0.5]
+
+
+to_numpy_cfg: &to_numpy_cfg
+  _target_: groot.vla.data.transform.VideoToNumpy
+  apply_to: ???
+
+
+################################################################################
+# oxe_droid (OXE Droid)
+################################################################################
+
+# Modality Configs
+modality_config_oxe_droid:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys:
+      - video.exterior_image_1_left
+      - video.exterior_image_2_left
+      - video.wrist_image_left
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - state.joint_position
+      - state.gripper_position
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys:
+      - action.joint_position
+      - action.gripper_position
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - annotation.language.language_instruction
+      - annotation.language.language_instruction_2
+      - annotation.language.language_instruction_3
+  lapa_action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - lapa_action
+
+# Transforms
+transform_oxe_droid:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    # Video transforms
+    - <<: *totensor_cfg
+      apply_to: ${modality_config_oxe_droid.video.modality_keys}
+    - <<: *crop_cfg
+      apply_to: ${modality_config_oxe_droid.video.modality_keys}
+    - <<: *resize_cfg
+      apply_to: ${modality_config_oxe_droid.video.modality_keys}
+    - <<: *color_jitter_cfg
+      apply_to: ${modality_config_oxe_droid.video.modality_keys}
+    - <<: *to_numpy_cfg
+      apply_to: ${modality_config_oxe_droid.video.modality_keys}
+
+    # State transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_oxe_droid.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_oxe_droid.state.modality_keys}
+      normalization_modes:
+        state.joint_position: q99
+        state.gripper_position: q99
+  
+    # Action transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_oxe_droid.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_oxe_droid.action.modality_keys}
+      normalization_modes:
+        action.joint_position: q99
+        action.gripper_position: q99
+
+    # ConcatTransform
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order: ${modality_config_oxe_droid.video.modality_keys}
+      state_concat_order: ${modality_config_oxe_droid.state.modality_keys}
+      action_concat_order: ${modality_config_oxe_droid.action.modality_keys}
+
+    # Model-specific transform
+    - ${model_specific_transform}
+
+################################################################################
+# agibot (AGIbot: state 32, action 22, 3 views)
+################################################################################
+
+modality_config_agibot:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [-3, -2, -1, 0]
+    modality_keys:
+      - video.top_head
+      - video.hand_left
+      - video.hand_right
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - state.left_arm_joint_position
+      - state.right_arm_joint_position
+      - state.left_effector_position
+      - state.right_effector_position
+      - state.head_position
+      - state.waist_position
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys:
+      - action.left_arm_joint_position
+      - action.right_arm_joint_position
+      - action.left_effector_position
+      - action.right_effector_position
+      - action.head_position
+      - action.waist_position
+      - action.robot_velocity
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - annotation.language.action_text
+
+transform_agibot:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    # Video transforms
+    - <<: *totensor_cfg
+      apply_to: ${modality_config_agibot.video.modality_keys}
+    - <<: *crop_cfg
+      apply_to: ${modality_config_agibot.video.modality_keys}
+    - <<: *resize_cfg
+      apply_to: ${modality_config_agibot.video.modality_keys}
+    - <<: *color_jitter_cfg
+      apply_to: ${modality_config_agibot.video.modality_keys}
+    - <<: *to_numpy_cfg
+      apply_to: ${modality_config_agibot.video.modality_keys}
+
+    # State transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_agibot.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_agibot.state.modality_keys}
+      normalization_modes:
+        state.left_arm_joint_position: q99
+        state.right_arm_joint_position: q99
+        state.left_effector_position: q99
+        state.right_effector_position: q99
+        state.head_position: q99
+        state.waist_position: q99
+
+    # Action transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_agibot.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_agibot.action.modality_keys}
+      normalization_modes:
+        action.left_arm_joint_position: q99
+        action.right_arm_joint_position: q99
+        action.left_effector_position: q99
+        action.right_effector_position: q99
+        action.head_position: q99
+        action.waist_position: q99
+        action.robot_velocity: q99
+
+    # ConcatTransform
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order: ${modality_config_agibot.video.modality_keys}
+      state_concat_order: ${modality_config_agibot.state.modality_keys}
+      action_concat_order: ${modality_config_agibot.action.modality_keys}
+
+    # Model-specific transform
+    - ${model_specific_transform}
+
+################################################################################
+# yam (YAM: joint+gripper only from Dataset/YAM_play_data/meta/modality.json;
+#       state 14 dims, action 14 dims, 3 views)
+################################################################################
+
+modality_config_yam:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys:
+      - video.top_camera-images-rgb
+      - video.left_camera-images-rgb
+      - video.right_camera-images-rgb
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - state.left_joint_pos
+      - state.left_gripper_pos
+      - state.right_joint_pos
+      - state.right_gripper_pos
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys:
+      - action.left_joint_pos
+      - action.left_gripper_pos
+      - action.right_joint_pos
+      - action.right_gripper_pos
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys:
+      - annotation.task
+
+transform_yam:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    # Video transforms
+    - <<: *totensor_cfg
+      apply_to: ${modality_config_yam.video.modality_keys}
+    - <<: *crop_cfg
+      apply_to: ${modality_config_yam.video.modality_keys}
+    - <<: *resize_cfg
+      apply_to: ${modality_config_yam.video.modality_keys}
+    - <<: *color_jitter_cfg
+      apply_to: ${modality_config_yam.video.modality_keys}
+    - <<: *to_numpy_cfg
+      apply_to: ${modality_config_yam.video.modality_keys}
+
+    # State transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_yam.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_yam.state.modality_keys}
+      normalization_modes:
+        state.left_joint_pos: q99
+        state.left_gripper_pos: q99
+        state.right_joint_pos: q99
+        state.right_gripper_pos: q99
+
+    # Action transforms
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_yam.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_yam.action.modality_keys}
+      normalization_modes:
+        action.left_joint_pos: q99
+        action.left_gripper_pos: q99
+        action.right_joint_pos: q99
+        action.right_gripper_pos: q99
+
+    # ConcatTransform
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order: ${modality_config_yam.video.modality_keys}
+      state_concat_order: ${modality_config_yam.state.modality_keys}
+      action_concat_order: ${modality_config_yam.action.modality_keys}
+
+    # Model-specific transform
+    - ${model_specific_transform}
+
+
+################################################################################
+# 0401data_test inventory — full-DOF mode
+#
+# Each robot uses its FULL state/action vector under a single key `qpos`.
+# modality.json must declare:
+#     state.qpos  = observation.state[0:N]
+#     action.qpos = action[0:N]
+# Generated by `convert_lerobot_to_gear.py --state-keys '{"qpos":[0,N]}' ...`.
+#
+# Per-robot dims (state == action):
+#   astribots1=25  dualur5e=14  gr2=41  genie1=16  qinlongros1=16  qinlongros2=33
+#   tianji=16  zhiyuana2=28  arx_loong=14  cobotmagic=20  fr3=30  lejukuafu=30
+#   xinghaitu_r1=14  dwheel=20
+################################################################################
+
+# ---------- YAML anchor: shared shape of one transform pipeline ----------
+# Each robot below overrides only `modality_config_<tag>` references.
+# The transforms are otherwise structurally identical.
+
+# Helpers reused for delta_indices (kept inline so YAML anchors stay simple)
+# video_delta = 0..24 (25 frames), action_delta = 0..23 (24 frames)
+
+# ====================== lejukuafu (30-DOF, 3 cams) ======================
+modality_config_lejukuafu:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper, state.neck_qpos, state.left_leg_qpos, state.right_leg_qpos]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper, action.neck_qpos, action.left_leg_qpos, action.right_leg_qpos]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_lejukuafu:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_lejukuafu.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_lejukuafu.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_lejukuafu.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_lejukuafu.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_lejukuafu.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_lejukuafu.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_lejukuafu.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99, state.neck_qpos: q99, state.left_leg_qpos: q99, state.right_leg_qpos: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_lejukuafu.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_lejukuafu.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99, action.neck_qpos: q99, action.left_leg_qpos: q99, action.right_leg_qpos: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_lejukuafu.video.modality_keys}
+      state_concat_order:  ${modality_config_lejukuafu.state.modality_keys}
+      action_concat_order: ${modality_config_lejukuafu.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== gr2 (41-DOF, 2 cams) ======================
+modality_config_gr2:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head_left, video.head_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_hand_qpos, state.right_hand_qpos, state.head_qpos, state.left_leg_qpos, state.right_leg_qpos, state.waist_qpos]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_hand_qpos, action.right_hand_qpos, action.head_qpos, action.left_leg_qpos, action.right_leg_qpos, action.waist_qpos]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_gr2:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_gr2.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_gr2.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_gr2.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_gr2.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_gr2.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_gr2.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_gr2.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_hand_qpos: q99, state.right_hand_qpos: q99, state.head_qpos: q99, state.left_leg_qpos: q99, state.right_leg_qpos: q99, state.waist_qpos: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_gr2.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_gr2.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_hand_qpos: q99, action.right_hand_qpos: q99, action.head_qpos: q99, action.left_leg_qpos: q99, action.right_leg_qpos: q99, action.waist_qpos: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_gr2.video.modality_keys}
+      state_concat_order:  ${modality_config_gr2.state.modality_keys}
+      action_concat_order: ${modality_config_gr2.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== qinlongros2 (33-DOF, 3 cams) ======================
+modality_config_qinlongros2:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper, state.neck_qpos, state.waist_qpos, state.left_leg, state.right_leg]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper, action.neck_qpos, action.waist_qpos, action.left_leg, action.right_leg]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_qinlongros2:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_qinlongros2.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_qinlongros2.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_qinlongros2.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_qinlongros2.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_qinlongros2.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_qinlongros2.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_qinlongros2.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99, state.neck_qpos: q99, state.waist_qpos: q99, state.left_leg: q99, state.right_leg: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_qinlongros2.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_qinlongros2.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99, action.neck_qpos: q99, action.waist_qpos: q99, action.left_leg: q99, action.right_leg: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_qinlongros2.video.modality_keys}
+      state_concat_order:  ${modality_config_qinlongros2.state.modality_keys}
+      action_concat_order: ${modality_config_qinlongros2.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== astribots1 (25-DOF, 3 cams; torso skipped) ======================
+modality_config_astribots1:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper, state.neck_qpos, state.waist_qpos, state.chassis]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper, action.neck_qpos, action.waist_qpos, action.chassis]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_astribots1:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_astribots1.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_astribots1.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_astribots1.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_astribots1.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_astribots1.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_astribots1.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_astribots1.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99, state.neck_qpos: q99, state.waist_qpos: q99, state.chassis: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_astribots1.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_astribots1.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99, action.neck_qpos: q99, action.waist_qpos: q99, action.chassis: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_astribots1.video.modality_keys}
+      state_concat_order:  ${modality_config_astribots1.state.modality_keys}
+      action_concat_order: ${modality_config_astribots1.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== dualur5e (14-DOF, 3 cams) ======================
+modality_config_dualur5e:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_dualur5e:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_dualur5e.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_dualur5e.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_dualur5e.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_dualur5e.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_dualur5e.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_dualur5e.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_dualur5e.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_dualur5e.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_dualur5e.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_dualur5e.video.modality_keys}
+      state_concat_order:  ${modality_config_dualur5e.state.modality_keys}
+      action_concat_order: ${modality_config_dualur5e.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== genie1 (16-DOF, 3 cams) ======================
+modality_config_genie1:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_genie1:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_genie1.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_genie1.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_genie1.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_genie1.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_genie1.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_genie1.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_genie1.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_genie1.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_genie1.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_genie1.video.modality_keys}
+      state_concat_order:  ${modality_config_genie1.state.modality_keys}
+      action_concat_order: ${modality_config_genie1.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== qinlongros1 (16-DOF, 3 cams) ======================
+modality_config_qinlongros1:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_qinlongros1:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_qinlongros1.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_qinlongros1.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_qinlongros1.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_qinlongros1.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_qinlongros1.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_qinlongros1.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_qinlongros1.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_qinlongros1.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_qinlongros1.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_qinlongros1.video.modality_keys}
+      state_concat_order:  ${modality_config_qinlongros1.state.modality_keys}
+      action_concat_order: ${modality_config_qinlongros1.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== tianji (16-DOF, 3 cams) ======================
+modality_config_tianji:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.left_gripper, state.right_arm_qpos, state.right_gripper]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.left_gripper, action.right_arm_qpos, action.right_gripper]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_tianji:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_tianji.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_tianji.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_tianji.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_tianji.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_tianji.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_tianji.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_tianji.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.left_gripper: q99, state.right_arm_qpos: q99, state.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_tianji.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_tianji.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.left_gripper: q99, action.right_arm_qpos: q99, action.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_tianji.video.modality_keys}
+      state_concat_order:  ${modality_config_tianji.state.modality_keys}
+      action_concat_order: ${modality_config_tianji.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== zhiyuana2 (28-DOF, 3 cams) ======================
+modality_config_zhiyuana2:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head_front, video.chest_left, video.chest_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_hand_qpos, state.right_hand_qpos, state.head_qpos]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_hand_qpos, action.right_hand_qpos, action.head_qpos]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_zhiyuana2:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_zhiyuana2.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_zhiyuana2.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_zhiyuana2.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_zhiyuana2.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_zhiyuana2.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_zhiyuana2.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_zhiyuana2.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_hand_qpos: q99, state.right_hand_qpos: q99, state.head_qpos: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_zhiyuana2.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_zhiyuana2.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_hand_qpos: q99, action.right_hand_qpos: q99, action.head_qpos: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_zhiyuana2.video.modality_keys}
+      state_concat_order:  ${modality_config_zhiyuana2.state.modality_keys}
+      action_concat_order: ${modality_config_zhiyuana2.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== arx_loong (14-DOF, 3 cams) ======================
+modality_config_arx_loong:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.left_gripper, state.right_arm_qpos, state.right_gripper]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.left_gripper, action.right_arm_qpos, action.right_gripper]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_arx_loong:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_arx_loong.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_arx_loong.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_arx_loong.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_arx_loong.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_arx_loong.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_arx_loong.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_arx_loong.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.left_gripper: q99, state.right_arm_qpos: q99, state.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_arx_loong.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_arx_loong.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.left_gripper: q99, action.right_arm_qpos: q99, action.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_arx_loong.video.modality_keys}
+      state_concat_order:  ${modality_config_arx_loong.state.modality_keys}
+      action_concat_order: ${modality_config_arx_loong.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== cobotmagic (20-DOF, 3 cams) ======================
+modality_config_cobotmagic:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper, state.robot_angular, state.robot_vel]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper, action.robot_angular, action.robot_vel]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_cobotmagic:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_cobotmagic.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_cobotmagic.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_cobotmagic.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_cobotmagic.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_cobotmagic.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_cobotmagic.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_cobotmagic.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99, state.robot_angular: q99, state.robot_vel: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_cobotmagic.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_cobotmagic.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99, action.robot_angular: q99, action.robot_vel: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_cobotmagic.video.modality_keys}
+      state_concat_order:  ${modality_config_cobotmagic.state.modality_keys}
+      action_concat_order: ${modality_config_cobotmagic.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== fr3 (30-DOF, 3 cams) ======================
+modality_config_fr3:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper, state.left_eef, state.right_eef, state.left_quaternion, state.right_quaternion]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper, action.left_eef, action.right_eef, action.left_quaternion, action.right_quaternion]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_fr3:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_fr3.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_fr3.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_fr3.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_fr3.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_fr3.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_fr3.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_fr3.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99, state.left_eef: q99, state.right_eef: q99, state.left_quaternion: q99, state.right_quaternion: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_fr3.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_fr3.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99, action.left_eef: q99, action.right_eef: q99, action.left_quaternion: q99, action.right_quaternion: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_fr3.video.modality_keys}
+      state_concat_order:  ${modality_config_fr3.state.modality_keys}
+      action_concat_order: ${modality_config_fr3.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== xinghaitu_r1 (14-DOF, 3 cams) ======================
+modality_config_xinghaitu_r1:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_xinghaitu_r1:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_xinghaitu_r1.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_xinghaitu_r1.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_xinghaitu_r1.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_xinghaitu_r1.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_xinghaitu_r1.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_xinghaitu_r1.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_xinghaitu_r1.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_xinghaitu_r1.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_xinghaitu_r1.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_xinghaitu_r1.video.modality_keys}
+      state_concat_order:  ${modality_config_xinghaitu_r1.state.modality_keys}
+      action_concat_order: ${modality_config_xinghaitu_r1.action.modality_keys}
+    - ${model_specific_transform}
+
+# ====================== dwheel (20-DOF, 3 cams) ======================
+modality_config_dwheel:
+  video:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    eval_delta_indices: [0]
+    modality_keys: [video.head, video.hand_left, video.hand_right]
+  state:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [state.left_arm_qpos, state.right_arm_qpos, state.left_gripper, state.right_gripper, state.waist_qpos, state.robot_vel]
+  action:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+    modality_keys: [action.left_arm_qpos, action.right_arm_qpos, action.left_gripper, action.right_gripper, action.waist_qpos, action.robot_vel]
+  language:
+    _target_: groot.vla.data.dataset.ModalityConfig
+    delta_indices: [0]
+    modality_keys: [annotation.task]
+
+transform_dwheel:
+  _target_: groot.vla.data.transform.ComposedModalityTransform
+  transforms:
+    - { <<: *totensor_cfg,     apply_to: "${modality_config_dwheel.video.modality_keys}" }
+    - { <<: *crop_cfg,         apply_to: "${modality_config_dwheel.video.modality_keys}" }
+    - { <<: *resize_cfg,       apply_to: "${modality_config_dwheel.video.modality_keys}" }
+    - { <<: *color_jitter_cfg, apply_to: "${modality_config_dwheel.video.modality_keys}" }
+    - { <<: *to_numpy_cfg,     apply_to: "${modality_config_dwheel.video.modality_keys}" }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_dwheel.state.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_dwheel.state.modality_keys}
+      normalization_modes: { state.left_arm_qpos: q99, state.right_arm_qpos: q99, state.left_gripper: q99, state.right_gripper: q99, state.waist_qpos: q99, state.robot_vel: q99 }
+    - _target_: groot.vla.data.transform.StateActionToTensor
+      apply_to: ${modality_config_dwheel.action.modality_keys}
+    - _target_: groot.vla.data.transform.StateActionTransform
+      apply_to: ${modality_config_dwheel.action.modality_keys}
+      normalization_modes: { action.left_arm_qpos: q99, action.right_arm_qpos: q99, action.left_gripper: q99, action.right_gripper: q99, action.waist_qpos: q99, action.robot_vel: q99 }
+    - _target_: groot.vla.data.transform.ConcatTransform
+      video_concat_order:  ${modality_config_dwheel.video.modality_keys}
+      state_concat_order:  ${modality_config_dwheel.state.modality_keys}
+      action_concat_order: ${modality_config_dwheel.action.modality_keys}
+    - ${model_specific_transform}
+
+################################################################################
+# Modality Configs
+################################################################################
+
+modality_configs:
+  oxe_droid: ${modality_config_oxe_droid}
+  agibot: ${modality_config_agibot}
+  yam: ${modality_config_yam}
+  lejukuafu: ${modality_config_lejukuafu}
+  gr2: ${modality_config_gr2}
+  qinlongros2: ${modality_config_qinlongros2}
+  astribots1: ${modality_config_astribots1}
+  dualur5e: ${modality_config_dualur5e}
+  genie1: ${modality_config_genie1}
+  qinlongros1: ${modality_config_qinlongros1}
+  tianji: ${modality_config_tianji}
+  zhiyuana2: ${modality_config_zhiyuana2}
+  arx_loong: ${modality_config_arx_loong}
+  cobotmagic: ${modality_config_cobotmagic}
+  fr3: ${modality_config_fr3}
+  xinghaitu_r1: ${modality_config_xinghaitu_r1}
+  dwheel: ${modality_config_dwheel}
+
+################################################################################
+# Transforms
+################################################################################
+
+transforms:
+  oxe_droid: ${transform_oxe_droid}
+  agibot: ${transform_agibot}
+  yam: ${transform_yam}
+  lejukuafu: ${transform_lejukuafu}
+  gr2: ${transform_gr2}
+  qinlongros2: ${transform_qinlongros2}
+  astribots1: ${transform_astribots1}
+  dualur5e: ${transform_dualur5e}
+  genie1: ${transform_genie1}
+  qinlongros1: ${transform_qinlongros1}
+  tianji: ${transform_tianji}
+  zhiyuana2: ${transform_zhiyuana2}
+  arx_loong: ${transform_arx_loong}
+  cobotmagic: ${transform_cobotmagic}
+  fr3: ${transform_fr3}
+  xinghaitu_r1: ${transform_xinghaitu_r1}
+  dwheel: ${transform_dwheel}
+
+################################################################################
+# Metadata Versions
+################################################################################
+
+metadata_versions:
+  oxe_droid: '0221'
+  agibot: '0221'
+  yam: '0221'
+  lejukuafu: '0221'
+  gr2: '0221'
+  qinlongros2: '0221'
+  astribots1: '0221'
+  dualur5e: '0221'
+  genie1: '0221'
+  qinlongros1: '0221'
+  tianji: '0221'
+  zhiyuana2: '0221'
+  arx_loong: '0221'
+  cobotmagic: '0221'
+  fr3: '0221'
+  xinghaitu_r1: '0221'
+  dwheel: '0221'
+
+################################################################################
+# FPS (per embodiment, null means use dataset default)
+################################################################################
+
+fps:
+  yam: 30
+  lejukuafu: 30
+  gr2: 30
+  qinlongros2: 30
+  astribots1: 30
+  dualur5e: 30
+  genie1: 30
+  qinlongros1: 30
+  tianji: 30
+  zhiyuana2: 30
+  arx_loong: 30
+  cobotmagic: 30
+  fr3: 30
+  xinghaitu_r1: 30
+  dwheel: 30

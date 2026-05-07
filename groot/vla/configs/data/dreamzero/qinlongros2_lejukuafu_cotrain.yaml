@@ -1,0 +1,81 @@
+# @package _global_
+#
+# Co-training config for QinLongROS2 + lejukuafu.
+# Both embodiments share a single checkpoint; the model dispatches per-embodiment
+# projector / transform based on the `embodiment_tag` stored in each dataset's
+# meta/embodiment.json (qinlongros2 / lejukuafu).
+#
+# Both embodiments are structurally identical from a training perspective:
+#   qinlongros2 : 3 cams (head, hand_left, hand_right), 480x640
+#                 dual 7-DOF arms + 2 grippers = 16-DOF
+#   lejukuafu   : 3 cams (head, hand_left, hand_right), 480x640
+#                 dual 7-DOF arms + 2 grippers = 16-DOF
+# -> 16 <= default max_action_dim=32, same view count, same resolution.
+#    This means no shape mismatch across a batch and no max_dim override needed.
+
+defaults:
+  - dreamzero/base_48_wan_fine_aug_relative
+  - _self_
+
+use_global_metadata: false
+relative_action: true
+relative_action_per_horizon: false
+
+# Union of relative sub-key names across the two embodiments. Both use the same
+# four keys, but listing them once here is enough for both.
+relative_action_keys:
+  - left_arm_qpos
+  - right_arm_qpos
+  - left_gripper
+  - right_gripper
+
+max_chunk_size: 5
+dataset_shard_sampling_rate: 0.1
+mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
+single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
+
+# Parent directories. Override via CLI:
+#   qinlongros2_data_root=/abs/path/to/QinLongROS2 lejukuafu_data_root=/abs/path/to/lejukuafu
+qinlongros2_data_root: ???
+lejukuafu_data_root: ???
+
+# Mixture weight between QinLongROS2 and lejukuafu; tune to balance training time.
+qinlongros2_weight: 1.0
+lejukuafu_weight: 1.0
+
+train_dataset:
+  _target_: ${mixture_dataset_cls}
+  _convert_: object
+  mixture_spec:
+    - dataset_path:
+        qinlongros2:
+          - ${qinlongros2_data_root}/8a8855731a884edcb34e86eeb887871e
+          - ${qinlongros2_data_root}/a80c011967e5430e84ee99c6dc210ffb
+      dataset_weight: ${qinlongros2_weight}
+      distribute_weights: true
+    - dataset_path:
+        lejukuafu:
+          - ${lejukuafu_data_root}/004c5d1f8f2c45c4928f7a21f4b22ac5
+          - ${lejukuafu_data_root}/2bc4dd299cd94ca2b8dc7c830a16b152
+          - ${lejukuafu_data_root}/3d9ae3d079b94db0838c49dbfc8514c7
+          - ${lejukuafu_data_root}/6aac0eb204fc4a45a2504950fdffd827
+      dataset_weight: ${lejukuafu_weight}
+      distribute_weights: true
+
+  dataset_class: ${single_dataset_cls}
+  all_modality_configs: ${modality_configs}
+  all_transforms: ${transforms}
+  metadata_versions: ${metadata_versions}
+  fps: ${fps}
+  dataset_kwargs:
+    video_backend: decord
+    use_global_metadata: ${use_global_metadata}
+    max_chunk_size: ${max_chunk_size}
+    relative_action: ${relative_action}
+    relative_action_keys: ${relative_action_keys}
+    relative_action_per_horizon: ${relative_action_per_horizon}
+  mixture_kwargs:
+    training: true
+    balance_dataset_weights: false
+    seed: 42
+    shard_sampling_rate: ${dataset_shard_sampling_rate}

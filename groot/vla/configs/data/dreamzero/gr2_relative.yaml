@@ -1,0 +1,59 @@
+# @package _global_
+
+defaults:
+  - dreamzero/base_48_wan_fine_aug_relative
+  - _self_
+
+max_state_dim: 64
+use_global_metadata: false
+relative_action: true
+relative_action_per_horizon: false
+relative_action_keys:
+  - left_arm_qpos
+  - right_arm_qpos
+  - left_hand_qpos
+  - right_hand_qpos
+  - neck_qpos
+  - left_leg_qpos
+  - right_leg_qpos
+  - waist_qpos
+max_chunk_size: 5
+dataset_shard_sampling_rate: 0.1
+mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
+single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
+
+# Parent directory containing each GR2 sub-dataset (each UUID = one LeRobot v2 dataset).
+# Override via CLI: gr2_data_root=/abs/path/to/GR2
+gr2_data_root: ???
+
+train_dataset:
+  _target_: ${mixture_dataset_cls}
+  _convert_: object
+  mixture_spec:
+    - dataset_path:
+        gr2:
+          - ${gr2_data_root}/092926d5e59840a2935efc3a2515f293
+          - ${gr2_data_root}/167b536f67db4de998f9ee4118611e54
+          - ${gr2_data_root}/478f93055aaa48029d5e0f3b3be9c061
+          - ${gr2_data_root}/6e275d421e394e03a3dd5cc0783867ef
+          - ${gr2_data_root}/fd53bb497c464ccaa2a703bbd324ca77
+      dataset_weight: 1.0
+      distribute_weights: true
+
+  dataset_class: ${single_dataset_cls}
+  all_modality_configs: ${modality_configs}
+  all_transforms: ${transforms}
+  metadata_versions: ${metadata_versions}
+  fps: ${fps}
+  dataset_kwargs:
+    video_backend: decord
+    use_global_metadata: ${use_global_metadata}
+    max_chunk_size: ${max_chunk_size}
+    relative_action: ${relative_action}
+    relative_action_keys: ${relative_action_keys}
+    relative_action_per_horizon: ${relative_action_per_horizon}
+  mixture_kwargs:
+    training: true
+    balance_dataset_weights: false
+    seed: 42
+    shard_sampling_rate: ${dataset_shard_sampling_rate}

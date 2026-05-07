@@ -1,0 +1,210 @@
+#!/bin/bash
+# DreamZero co-training launcher driven by a data inventory YAML.
+#
+# Robot models + dataset folder paths live entirely in:
+#     groot/vla/configs/data/dreamzero/inventory/<INVENTORY>.yaml
+#
+# This script keeps training-time overrides (checkpoints, GPUs, batch size, ...)
+# but no longer embeds any dataset-root paths.
+#
+# Typical usage:
+#   # default: Wan2.2-TI2V-5B backbone + all_robots inventory + full fine-tune
+#   bash scripts/train/cotrain_inventory_training.sh
+#
+#   # use the legacy Wan2.1-I2V-14B backbone instead
+#   BACKBONE=wan21 bash scripts/train/cotrain_inventory_training.sh
+#
+#   # pick a different inventory file
+#   INVENTORY=my_other_inventory bash scripts/train/cotrain_inventory_training.sh
+#
+#   # switch to LoRA training
+#   TRAIN_ARCHITECTURE=lora bash scripts/train/cotrain_inventory_training.sh
+#
+#   # override everything at once
+#   BACKBONE=wan22 INVENTORY=all_robots \
+#   OUTPUT_DIR=./checkpoints/dreamzero_my_run \
+#   NUM_GPUS=8 PER_DEVICE_BATCH_SIZE=64 DATALOADER_NUM_WORKERS=8 \
+#   bash scripts/train/cotrain_inventory_training.sh
+
+set -e
+export HYDRA_FULL_ERROR=1
+export PYTHONPATH="$(pwd):${PYTHONPATH}"
+
+# Local Weights & Biases configuration
+export WANDB_API_BASE=${WANDB_API_BASE:-http://120.48.56.54:58280/api}
+export WANDB_BASE_URL=${WANDB_BASE_URL:-http://120.48.56.54:58280}
+export WANDB_MODE=${WANDB_MODE:-online}
+export WANDB_ENTITY=${WANDB_ENTITY:-bigmodel}
+export WANDB_PROJECT=${WANDB_PROJECT:-"zxd-DreamZero"}
+export WANDB_API_KEY=${WANDB_API_KEY:-local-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}
+export WANDB_DISABLE_ARTIFACT=${WANDB_DISABLE_ARTIFACT:-true}
+
+# ============ USER CONFIGURATION ============
+# Which inventory file to use (configs/data/dreamzero/inventory/<INVENTORY>.yaml)
+INVENTORY=${INVENTORY:-all_robots}
+
+# Number of GPUs (auto-detect if not set)
+if [ -z "${NUM_GPUS:-}" ]; then
+  NUM_GPUS=$(nvidia-smi -L 2>/dev/null | wc -l)
+fi
+NUM_GPUS=${NUM_GPUS:-8}
+
+# Backbone selection: "wan21" (Wan2.1-I2V-14B) or "wan22" (Wan2.2-TI2V-5B)
+BACKBONE=${BACKBONE:-wan22}
+
+# Model weights
+WAN21_CKPT_DIR=${WAN21_CKPT_DIR:-"/models/zhr/checkpoints/Wan2.1-I2V-14B-480P"}
+WAN22_CKPT_DIR=${WAN22_CKPT_DIR:-"/models/zhr/checkpoints/Wan2.2-TI2V-5B"}
+# CLIP image encoder always comes from Wan2.1 (Wan2.2-TI2V-5B does not ship CLIP)
+IMAGE_ENCODER_DIR=${IMAGE_ENCODER_DIR:-"$WAN21_CKPT_DIR"}
+TOKENIZER_DIR=${TOKENIZER_DIR:-"/models/zhr/checkpoints/Wan2.1-I2V-14B-480P/google/umt5-xxl"}
+PRETRAINED_MODEL_PATH=${PRETRAINED_MODEL_PATH:-"/models/zhr/checkpoints/DreamZero-DROID"}
+
+# Resolve backbone-specific paths and overrides.
+# DreamZero-DROID pretrained weights are Wan2.1-shape; passing them for Wan2.2
+# causes state_dict shape mismatches, so we only use it for the wan21 path.
+case "$BACKBONE" in
+  wan21)
+    WAN_CKPT_DIR="$WAN21_CKPT_DIR"
+    ACTION_HEAD_CFG=wan_flow_matching_action_tf
+    VAE_FILENAME=Wan2.1_VAE.pth
+    IMG_RES_H=176
+    EXTRA_OVERRIDES=( frame_seqlen=880 pretrained_model_path=$PRETRAINED_MODEL_PATH )
+    ;;
+  wan22)
+    WAN_CKPT_DIR="$WAN22_CKPT_DIR"
+    ACTION_HEAD_CFG=wan_flow_matching_action_tf_wan22
+    VAE_FILENAME=Wan2.2_VAE.pth
+    IMG_RES_H=160      # 160x320 -> latent 10x20 (even, no crop in dynamics loss)
+    EXTRA_OVERRIDES=()  # frame_seqlen=50 baked into wan22 action_head config; no DreamZero-DROID (shape mismatch)
+    # Allow user to opt in manually if a Wan2.2-compatible ckpt is ever available
+    if [ -n "${PRETRAINED_MODEL_PATH_WAN22:-}" ]; then
+      EXTRA_OVERRIDES+=( pretrained_model_path=$PRETRAINED_MODEL_PATH_WAN22 )
+    fi
+    ;;
+  *)
+    echo "ERROR: Unknown BACKBONE=$BACKBONE (use 'wan21' or 'wan22')"; exit 1 ;;
+esac
+
+# Training hyperparameters
+MAX_STEPS=${MAX_STEPS:-1000000}
+SAVE_STEPS=${SAVE_STEPS:-200}
+SAVE_STRATEGY=${SAVE_STRATEGY:-steps}
+PER_DEVICE_BATCH_SIZE=${PER_DEVICE_BATCH_SIZE:-144}
+TRAIN_ARCHITECTURE=${TRAIN_ARCHITECTURE:-full}
+REPORT_TO=${REPORT_TO:-wandb}
+DATALOADER_NUM_WORKERS=${DATALOADER_NUM_WORKERS:-2}
+RUN_DATE=${RUN_DATE:-$(date +%Y%m%d)}
+WANDB_RUN_NAME=${WANDB_RUN_NAME:-"${RUN_DATE}_BAIHUv20_${INVENTORY}_dreamzero_${BACKBONE}_${TRAIN_ARCHITECTURE}_bs${PER_DEVICE_BATCH_SIZE}_nw${DATALOADER_NUM_WORKERS}"}
+OUTPUT_DIR=${OUTPUT_DIR:-"/models/zxd/checkpoints/${WANDB_RUN_NAME}"}
+
+# Auto-decide whether to save only LoRA weights based on training architecture.
+# - LoRA training => save only LoRA adapters (small, mergeable)
+# - Full fine-tune => save the full model state dict
+if [ "$TRAIN_ARCHITECTURE" = "lora" ]; then
+    SAVE_LORA_ONLY=${SAVE_LORA_ONLY:-true}
+else
+    SAVE_LORA_ONLY=${SAVE_LORA_ONLY:-false}
+fi
+# =============================================
+
+INVENTORY_FILE="groot/vla/configs/data/dreamzero/inventory/${INVENTORY}.yaml"
+if [ ! -f "$INVENTORY_FILE" ]; then
+    echo "ERROR: inventory file not found at $INVENTORY_FILE"
+    echo "Available inventories:"
+    ls -1 groot/vla/configs/data/dreamzero/inventory/ 2>/dev/null | sed 's/\.yaml$//' | sed 's/^/  - /'
+    exit 1
+fi
+
+# Validate every dataset path referenced by the inventory (must have meta/embodiment.json).
+python - "$INVENTORY_FILE" <<'PY'
+import os, sys, yaml
+path = sys.argv[1]
+with open(path) as f:
+    data = yaml.safe_load(f) or {}
+datasets = data.get("datasets") or {}
+if not datasets:
+    print(f"ERROR: {path} has no datasets under the `datasets:` key"); sys.exit(1)
+bad = []
+for tag, cfg in datasets.items():
+    if not cfg:
+        continue
+    for p in cfg.get("paths", []) or []:
+        emb = os.path.join(p, "meta", "embodiment.json")
+        if not os.path.isfile(emb):
+            bad.append((tag, p))
+if bad:
+    print("ERROR: the following dataset folders are missing meta/embodiment.json")
+    print("       (run scripts/data/convert_lerobot_to_gear.py first)")
+    for tag, p in bad:
+        print(f"  [{tag}] {p}")
+    sys.exit(1)
+print(f"Inventory OK: {sum(len(v.get('paths') or []) for v in datasets.values() if v)} dataset folder(s) across {len(datasets)} robot(s).")
+PY
+
+if [ ! -d "$WAN_CKPT_DIR" ] || [ -z "$(ls -A "$WAN_CKPT_DIR" 2>/dev/null)" ]; then
+    if [ "$BACKBONE" = "wan22" ]; then
+        echo "Wan2.2-TI2V-5B not found at $WAN_CKPT_DIR. Downloading..."
+        huggingface-cli download Wan-AI/Wan2.2-TI2V-5B --local-dir "$WAN_CKPT_DIR"
+    else
+        echo "Wan2.1-I2V-14B-480P not found at $WAN_CKPT_DIR. Downloading..."
+        huggingface-cli download Wan-AI/Wan2.1-I2V-14B-480P --local-dir "$WAN_CKPT_DIR"
+    fi
+fi
+# Wan2.2 5B does not ship CLIP; ensure it's available from the Wan2.1 dir.
+if [ "$BACKBONE" = "wan22" ] && \
+   [ ! -f "$IMAGE_ENCODER_DIR/models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth" ]; then
+    echo "CLIP image encoder not found at $IMAGE_ENCODER_DIR. Downloading Wan2.1 (CLIP only)..."
+    huggingface-cli download Wan-AI/Wan2.1-I2V-14B-480P --local-dir "$IMAGE_ENCODER_DIR"
+fi
+if [ ! -d "$TOKENIZER_DIR" ] || [ -z "$(ls -A "$TOKENIZER_DIR" 2>/dev/null)" ]; then
+    echo "umt5-xxl not found at $TOKENIZER_DIR. Downloading..."
+    huggingface-cli download google/umt5-xxl --local-dir "$TOKENIZER_DIR"
+fi
+
+torchrun --nproc_per_node $NUM_GPUS --standalone \
+    groot/vla/experiment/experiment.py \
+    report_to=$REPORT_TO \
+    data=dreamzero/cotrain_inventory \
+    data/dreamzero/inventory@_global_=$INVENTORY \
+    wandb_project=$WANDB_PROJECT \
+    train_architecture=$TRAIN_ARCHITECTURE \
+    num_frames=33 \
+    action_horizon=24 \
+    num_views=3 \
+    model=dreamzero/vla \
+    model/dreamzero/action_head=$ACTION_HEAD_CFG \
+    model/dreamzero/transform=dreamzero_cotrain \
+    num_frame_per_block=2 \
+    num_action_per_block=24 \
+    num_state_per_block=1 \
+    seed=42 \
+    training_args.learning_rate=1e-5 \
+    training_args.deepspeed="groot/vla/configs/deepspeed/zero2.json" \
+    save_steps=$SAVE_STEPS \
+    training_args.warmup_ratio=0.05 \
+    training_args.run_name=$WANDB_RUN_NAME \
+    output_dir=$OUTPUT_DIR \
+    per_device_train_batch_size=$PER_DEVICE_BATCH_SIZE \
+    max_steps=$MAX_STEPS \
+    weight_decay=1e-5 \
+    save_total_limit=10 \
+    upload_checkpoints=false \
+    bf16=true \
+    tf32=true \
+    eval_bf16=true \
+    dataloader_pin_memory=true \
+    dataloader_num_workers=$DATALOADER_NUM_WORKERS \
+    image_resolution_width=320 \
+    image_resolution_height=$IMG_RES_H \
+    save_lora_only=$SAVE_LORA_ONLY \
+    max_chunk_size=4 \
+    save_strategy=$SAVE_STRATEGY \
+    dit_version=$WAN_CKPT_DIR \
+    text_encoder_pretrained_path=$WAN_CKPT_DIR/models_t5_umt5-xxl-enc-bf16.pth \
+    image_encoder_pretrained_path=$IMAGE_ENCODER_DIR/models_clip_open-clip-xlm-roberta-large-vit-huge-14.pth \
+    vae_pretrained_path=$WAN_CKPT_DIR/$VAE_FILENAME \
+    tokenizer_path=$TOKENIZER_DIR \
+    ++action_head_cfg.config.skip_component_loading=true \
+    ++action_head_cfg.config.defer_lora_injection=true \
+    "${EXTRA_OVERRIDES[@]}"
