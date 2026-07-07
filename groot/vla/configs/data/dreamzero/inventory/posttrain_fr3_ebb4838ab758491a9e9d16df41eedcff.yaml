@@ -1,0 +1,8 @@
+# @package _global_
+# Auto-generated for post-training (single task dataset).
+
+datasets:
+  fr3:
+    weight: 1.0
+    paths:
+    - /workspace2/datasets/lerobotv21/fr3/ebb4838ab758491a9e9d16df41eedcff

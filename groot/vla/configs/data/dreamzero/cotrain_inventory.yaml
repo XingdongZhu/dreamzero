@@ -57,6 +57,9 @@ max_chunk_size: 5
 dataset_shard_sampling_rate: 0.1
 mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotMixtureDataset.from_mixture_spec
 single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.ShardedLeRobotSubLangSingleActionChunkDatasetDROID
+step_sharded_mixture_dataset_cls: groot.vla.data.dataset.lerobot_sharded.StepShardedLeRobotMixtureDataset.from_mixture_spec
+step_sharded_single_dataset_cls: groot.vla.data.dataset.lerobot_sharded.StepShardedLeRobotSubLangSingleActionChunkDatasetDROID
+step_sharded_samples_per_shard: 32
 
 train_dataset:
   _target_: ${mixture_dataset_cls}

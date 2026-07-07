@@ -1,0 +1,8 @@
+# @package _global_
+# Auto-generated for post-training (single task dataset).
+
+datasets:
+  tianji:
+    weight: 1.0
+    paths:
+    - /workspace2/datasets/lerobotv21/TIANJI/be65a6b362c242efab3b401c694621ac

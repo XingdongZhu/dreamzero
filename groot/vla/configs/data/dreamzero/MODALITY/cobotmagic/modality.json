@@ -1,0 +1,130 @@
+{
+  "state": {
+    "left_arm_qpos": {
+      "original_key": "observation.state",
+      "start": 0,
+      "end": 6,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_arm_qpos": {
+      "original_key": "observation.state",
+      "start": 6,
+      "end": 12,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "left_gripper": {
+      "original_key": "observation.state",
+      "start": 12,
+      "end": 13,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_gripper": {
+      "original_key": "observation.state",
+      "start": 13,
+      "end": 14,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "robot_angular": {
+      "original_key": "observation.state",
+      "start": 14,
+      "end": 17,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "robot_vel": {
+      "original_key": "observation.state",
+      "start": 17,
+      "end": 20,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    }
+  },
+  "action": {
+    "left_arm_qpos": {
+      "original_key": "action",
+      "start": 0,
+      "end": 6,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_arm_qpos": {
+      "original_key": "action",
+      "start": 6,
+      "end": 12,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "left_gripper": {
+      "original_key": "action",
+      "start": 12,
+      "end": 13,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_gripper": {
+      "original_key": "action",
+      "start": 13,
+      "end": 14,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "robot_angular": {
+      "original_key": "action",
+      "start": 14,
+      "end": 17,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "robot_vel": {
+      "original_key": "action",
+      "start": 17,
+      "end": 20,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    }
+  },
+  "video": {
+    "head": {
+      "original_key": "observation.images.head"
+    },
+    "hand_left": {
+      "original_key": "observation.images.hand_left"
+    },
+    "hand_right": {
+      "original_key": "observation.images.hand_right"
+    }
+  },
+  "annotation": {
+    "task": {
+      "original_key": "task_index"
+    }
+  }
+}

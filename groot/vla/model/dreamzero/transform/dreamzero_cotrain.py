@@ -16,6 +16,7 @@ import html
 import regex as re
 import ast
 
+import cv2
 from groot.vla.data.schema import (
     EmbodimentTag,
     DatasetMetadata,
@@ -94,7 +95,9 @@ def collate(features: List[dict], tokenizer: AutoTokenizer, num_views=3, embodim
     keys = features[0].keys()
 
     for key in keys:
-        if key == "text":
+        if key == "_data_loading_info":
+            batch[key] = [elem[key] for elem in features]
+        elif key == "text":
             output_values = []
             for elem in features:
                 item = elem[key]
@@ -295,6 +298,8 @@ class DreamTransform(InvertibleModalityTransform):
     state_horizon: int
     action_horizon: int
     num_views: int = 3
+    composite_output_height: int | None = None
+    composite_output_width: int | None = None
 
     # Add tokenizer attribute
     tokenizer_path: str = Field(
@@ -432,7 +437,7 @@ class DreamTransform(InvertibleModalityTransform):
                 # if drop_exterior_idx != 1:
                 concat_images[0, :, :, h:, w:] = right_exterior
 
-                return concat_images
+                return self._resize_prepared_video(concat_images)
             
             # For other embodiments: use 2x2 grid layout
             # Layout: [head, right]
@@ -456,9 +461,39 @@ class DreamTransform(InvertibleModalityTransform):
 
             # Right bottom: black pixels (already zeros from initialization)
 
-            return concat_images
+            return self._resize_prepared_video(concat_images)
         
-        return images
+        return self._resize_prepared_video(images)
+
+    def _resize_prepared_video(self, images: np.ndarray) -> np.ndarray:
+        """Optionally resize the prepared video canvas before collation.
+
+        Wan2.2 uses a 160x320 target. Resizing here avoids carrying the larger
+        2x2 multi-view canvas through DataLoader queues and the action head.
+        """
+        target_h = self.composite_output_height
+        target_w = self.composite_output_width
+        if target_h is None or target_w is None:
+            return images
+
+        v, t, c, h, w = images.shape
+        if (h, w) == (target_h, target_w):
+            return images
+
+        flat_images = rearrange(images, "v t c h w -> (v t) h w c")
+        resized_images = []
+        for frame in flat_images:
+            resized_frame = cv2.resize(
+                frame,
+                (target_w, target_h),
+                interpolation=cv2.INTER_LINEAR,
+            )
+            if resized_frame.ndim == 2:
+                resized_frame = resized_frame[:, :, None]
+            resized_images.append(resized_frame)
+
+        resized_images = np.stack(resized_images, axis=0).astype(images.dtype, copy=False)
+        return rearrange(resized_images, "(v t) h w c -> v t c h w", v=v, t=t)
 
     def _prepare_language(self, data: dict):
         """Tokenize data['language'] (or default_instruction if missing)."""

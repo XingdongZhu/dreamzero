@@ -1,0 +1,151 @@
+{
+  "state": {
+    "left_arm_qpos": {
+      "original_key": "observation.state",
+      "start": 0,
+      "end": 7,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_arm_qpos": {
+      "original_key": "observation.state",
+      "start": 7,
+      "end": 14,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "left_gripper": {
+      "original_key": "observation.state",
+      "start": 14,
+      "end": 15,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_gripper": {
+      "original_key": "observation.state",
+      "start": 15,
+      "end": 16,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "neck_qpos": {
+      "original_key": "observation.state",
+      "start": 16,
+      "end": 18,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "waist_qpos": {
+      "original_key": "observation.state",
+      "start": 18,
+      "end": 22,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "chassis": {
+      "original_key": "observation.state",
+      "start": 22,
+      "end": 25,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    }
+  },
+  "action": {
+    "left_arm_qpos": {
+      "original_key": "action",
+      "start": 0,
+      "end": 7,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_arm_qpos": {
+      "original_key": "action",
+      "start": 7,
+      "end": 14,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "left_gripper": {
+      "original_key": "action",
+      "start": 14,
+      "end": 15,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "right_gripper": {
+      "original_key": "action",
+      "start": 15,
+      "end": 16,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "neck_qpos": {
+      "original_key": "action",
+      "start": 16,
+      "end": 18,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "waist_qpos": {
+      "original_key": "action",
+      "start": 18,
+      "end": 22,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    },
+    "chassis": {
+      "original_key": "action",
+      "start": 22,
+      "end": 25,
+      "rotation_type": null,
+      "absolute": true,
+      "dtype": "float32",
+      "range": null
+    }
+  },
+  "video": {
+    "head": {
+      "original_key": "observation.images.head"
+    },
+    "hand_left": {
+      "original_key": "observation.images.hand_left"
+    },
+    "hand_right": {
+      "original_key": "observation.images.hand_right"
+    },
+    "torso": {
+      "original_key": "observation.images.torso"
+    }
+  },
+  "annotation": {
+    "task": {
+      "original_key": "task_index"
+    }
+  }
+}

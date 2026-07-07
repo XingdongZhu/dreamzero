@@ -1,0 +1,84 @@
+datasets:
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/arx_loong/3b305b19f662438088646cd4e9e5e631"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/arx_loong/45b85d75f5154a939e293480af93b6a1"
+    embodiment_tag: "arx_loong"
+    mix_ratio: 0.2
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/AstribotS1/00e70b56b72f4a20965984a62f00b04d"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/AstribotS1/03a90d45c38b4a23b61e4ae7759237c4"
+    embodiment_tag: "astribots1"
+    mix_ratio: 3.9
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/cobotmagic/0450cd8b71b347dfa25092764ce81647"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/cobotmagic/04b1cfd24f1e4427a8e7a3ea61da91cf"
+    embodiment_tag: "cobotmagic"
+    mix_ratio: 5.3
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/DualUR5e/0ec23426b8e045ce859567f1d9cf5a77"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/DualUR5e/1552cd5e6cf644488aec84a70595441d"
+    embodiment_tag: "dualur5e"
+    mix_ratio: 2.6
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/Dwheel/004773cf60034092a1b69594e6f5384d"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/Dwheel/00d0d19784cc4d579878d12cda966188"
+    embodiment_tag: "dwheel"
+    mix_ratio: 3.5
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/fr3/0f25153abb0d4101a25f155b8ce9b25d"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/fr3/5d3a1efd0c354fb4bace42847d7f1096"
+    embodiment_tag: "fr3"
+    mix_ratio: 0.7
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/Genie1/00d1f1947e514a5ba64d5cf7b55992b7"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/Genie1/0108cfb79261406b9ebf528b955a8abf"
+    embodiment_tag: "genie1"
+    mix_ratio: 44
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/GR2/0083c5b48143447b995165533de5471d"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/GR2/00edb8ec8cee42798e237154453c4d92"
+    embodiment_tag: "gr2"
+    mix_ratio: 9.9
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/lejukuafu/0034552625cf4a36a6674252fb591c23"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/lejukuafu/00412b724833462aae183c73bf8e05fb"
+    embodiment_tag: "lejukuaifu"
+    mix_ratio: 4.1
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/QinLongROS1/00f7853641ad4ab1913d4fd09d2e14a8"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/QinLongROS1/02874f6fb140461f962a209644325440"
+    embodiment_tag: "qinlongros1"
+    mix_ratio: 8.4
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/QinLongROS2/02420e0e72bb4891b4e8916bbdc05fdc"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/QinLongROS2/0be045dbf702433e94d79e671c3c3108"
+    embodiment_tag: "qinlongros2"
+    mix_ratio: 1.1
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/TIANJI/0fd9a046f966439fb1e915a5fed94581"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/TIANJI/69d89b55781b487f8bfa2a65ec53cd23"
+    embodiment_tag: "tianji"
+    mix_ratio: 0.3
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/xinghaitu_r1/002d703d995d4bf4806b145b9a8d17ef"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/xinghaitu_r1/0404d6bdc569454cb2e274a050619926"
+    embodiment_tag: "xinghaitu_r1"
+    mix_ratio: 9.3
+
+  - dataset_paths:
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/ZhiYuanA2/0604694755ea48939655f23605b94aea"
+      - "/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0/ZhiYuanA2/088a203a89a345c0b93773cc08629a49"
+    embodiment_tag: "zhiyuana2"
+    mix_ratio: 6.7

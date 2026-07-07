@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -1302,6 +1303,255 @@ class ShardedLeRobotSubLangSingleActionChunkDatasetDROID(LeRobotSingleDataset):
 
 
 
+class StepShardedLeRobotSubLangSingleActionChunkDatasetDROID(
+    ShardedLeRobotSubLangSingleActionChunkDatasetDROID
+):
+    """
+    GR00T-style step/window sharded variant for DreamZero.
+
+    The original DROID sharded dataset groups complete trajectories into a shard
+    and decodes every video timestamp for those trajectories. This variant makes
+    each shard a bounded list of training samples `(trajectory_id, base_step)` and
+    decodes only the frames selected for each sample window.
+    """
+
+    def __init__(
+        self,
+        *args,
+        samples_per_shard: int = 32,
+        sample_seed: int = 42,
+        video_reader_cache_size: int = 0,
+        **kwargs,
+    ):
+        self.samples_per_shard = samples_per_shard
+        self.sample_seed = sample_seed
+        self.video_reader_cache_size = video_reader_cache_size
+        self._parquet_cache: dict[int, pd.DataFrame] = {}
+        self._video_reader_cache = OrderedDict()
+        self.cached_sample_refs: np.ndarray | None = None
+        super().__init__(*args, **kwargs)
+
+    def get_all_frames_to_load(self):
+        """Skip the old full-shard frame index precomputation.
+
+        Step-sharded loading decodes frames from per-sample timestamps, so the
+        full trajectory-level `frames_to_load` map is unused and can be very
+        large when every rank initializes the inventory.
+        """
+        return {}
+
+    def generate_shards(self) -> tuple[list[np.ndarray], np.ndarray]:
+        """Generate bounded sample shards instead of full-trajectory shards."""
+        trajectory_ids = self.trajectory_ids
+        if self.discard_bad_trajectories:
+            discarded_episode_indices = self._lerobot_info_meta.get("discarded_episode_indices", [])
+            trajectory_ids = [
+                trajectory_id
+                for trajectory_id in trajectory_ids
+                if trajectory_id not in discarded_episode_indices
+            ]
+
+        rng = np.random.default_rng(self.sample_seed)
+        trajectory_ids = list(trajectory_ids)
+        rng.shuffle(trajectory_ids)
+
+        # Keep refs from the same episode close together. This preserves random
+        # episode order while improving video decoder locality in lazy loading.
+        sample_ref_chunks: list[np.ndarray] = []
+        for trajectory_id in trajectory_ids:
+            if isinstance(trajectory_id, np.integer):
+                trajectory_id = trajectory_id.item()
+            trajectory_index = self.get_trajectory_index(trajectory_id)
+            trajectory_length = self.trajectory_lengths[trajectory_index]
+            allowed_length = trajectory_length - self.max_delta_index
+            allowed_indices = self.step_filter[trajectory_id].copy()
+            allowed_indices = allowed_indices[allowed_indices <= allowed_length]
+            if len(allowed_indices) > 0:
+                rng.shuffle(allowed_indices)
+                episode_refs = np.column_stack(
+                    (
+                        np.full(len(allowed_indices), int(trajectory_id), dtype=np.int32),
+                        allowed_indices.astype(np.int32, copy=False),
+                    )
+                )
+                sample_ref_chunks.extend(
+                    [
+                        episode_refs[i : i + self.samples_per_shard]
+                        for i in range(0, len(episode_refs), self.samples_per_shard)
+                    ]
+                )
+
+        assert sample_ref_chunks, f"No valid samples found for dataset {self.dataset_path}"
+        rng.shuffle(sample_ref_chunks)
+        sharded_samples = sample_ref_chunks
+        shard_lengths = np.array([len(shard) for shard in sharded_samples], dtype=int)
+        total_samples = int(shard_lengths.sum())
+        print(
+            f"Generated {len(sharded_samples)} step shards "
+            f"(samples_per_shard={self.samples_per_shard}, total_samples={total_samples}) "
+            f"for dataset {self.dataset_path}"
+        )
+        return sharded_samples, shard_lengths
+
+    def start_cache_shard(self, shard_index: int) -> None:
+        """Start staging a bounded sample-ref shard in a background thread."""
+        self._cache_job = self._executor.submit(
+            self.get_shard,
+            self.sharded_trajectories[shard_index],
+        )
+
+    def finish_cache_shard(self):
+        """Get the staged sample refs for the current shard."""
+        assert self._cache_job is not None
+        self.cached_sample_refs = self._cache_job.result()
+        self._cache_job = None
+
+    def delete_cached_shard(self):
+        """Delete staged refs and parquet metadata cache to free memory."""
+        del self.cached_sample_refs
+        self.cached_sample_refs = None
+        self._parquet_cache.clear()
+
+    def get_shard(self, sample_refs: np.ndarray) -> np.ndarray:
+        """Stage refs for a bounded list of `(trajectory_id, base_step)` samples."""
+        print("Staging step shard refs")
+        start_time = time.time()
+        staged_refs = sample_refs.copy()
+        end_time = time.time()
+        print(f"Staged step shard refs in {end_time - start_time:.2f} seconds")
+        return staged_refs
+
+    def get_datapoint(self, trajectory_id: int, step_index: int) -> dict | None:
+        indices = {
+            key: delta_indices + step_index
+            for key, delta_indices in self.delta_indices.items()
+        }
+        step_data = self.get_step_data(trajectory_id, indices)
+        if step_data is None:
+            return None
+
+        transformed_data = self.transforms(step_data)
+        traj_data = getattr(self, "curr_traj_data", None)
+        task_id = None
+        task_column = None
+        if traj_data is not None and len(traj_data) > 0:
+            if "task_index" in traj_data.columns:
+                task_column = "task_index"
+            elif "task_id" in traj_data.columns:
+                task_column = "task_id"
+        if task_column is not None:
+            task_row_index = min(max(int(step_index), 0), len(traj_data) - 1)
+            task_id = traj_data.iloc[task_row_index][task_column]
+            if isinstance(task_id, np.integer):
+                task_id = task_id.item()
+            if isinstance(task_id, float) and np.isnan(task_id):
+                task_id = None
+
+        parquet_path = self.all_parquet_paths.get(trajectory_id)
+        transformed_data["_data_loading_info"] = {
+            "dataset_path": self.dataset_path.as_posix(),
+            "parquet_path": parquet_path.as_posix() if parquet_path is not None else None,
+            "task_id": int(task_id) if task_id is not None else None,
+            "episode_id": int(trajectory_id),
+            "step_index": int(step_index),
+        }
+        return transformed_data
+
+    def get_trajectory_data(self, trajectory_id: int) -> pd.DataFrame:
+        """Read parquet metadata for one trajectory without caching video frames."""
+        if trajectory_id not in self._parquet_cache:
+            parquet_path = self.all_parquet_paths[trajectory_id]
+            traj_data = pd.read_parquet(parquet_path)
+            if "index" not in traj_data.columns:
+                traj_data = traj_data.reset_index(drop=True)
+                traj_data["index"] = traj_data.index
+            self._parquet_cache[trajectory_id] = traj_data
+
+        traj_data = self._parquet_cache[trajectory_id]
+        trajectory_index = self.get_trajectory_index(trajectory_id)
+        trajectory_length = self.trajectory_lengths[trajectory_index]
+        assert (
+            len(traj_data) == trajectory_length
+        ), f"Trajectory length mismatch: {len(traj_data)} != {trajectory_length} {self.args} {self.kwargs}"
+        return traj_data
+
+    def get_video(self, trajectory_id: int, key: str, step_indices: np.ndarray) -> np.ndarray:
+        """Decode only the language-consistent frame window needed for one sample."""
+        trajectory_index = self.get_trajectory_index(trajectory_id)
+        trajectory_length = self.trajectory_lengths[trajectory_index]
+        traj_data = self.get_trajectory_data(trajectory_id)
+
+        language_key = None
+        for modality in self.modality_keys:
+            for modality_key in self.modality_keys[modality]:
+                if modality_key.startswith("annotation."):
+                    subkey = modality_key.replace("annotation.", "")
+                    annotation_meta = self.lerobot_modality_meta.annotation
+                    subkey_meta = annotation_meta[subkey]
+                    language_key = subkey_meta.original_key
+                    break
+            if language_key is not None:
+                break
+
+        if language_key is not None and language_key in traj_data.columns:
+            language_annotations = traj_data[language_key].values
+            sampled_indices = self._uniform_sample_from_language_ranges(
+                step_indices, language_annotations, trajectory_length
+            )
+        else:
+            sampled_indices = np.maximum(step_indices, 0)
+            sampled_indices = np.minimum(sampled_indices, trajectory_length - 1)
+
+        if len(sampled_indices) == 0:
+            return np.empty((0,), dtype=np.uint8)
+
+        sampled_indices = np.maximum(sampled_indices, 0)
+        sampled_indices = np.minimum(sampled_indices, trajectory_length - 1)
+        timestamps = traj_data["timestamp"].to_numpy()[sampled_indices]
+        assert key.startswith("video."), f"Video key must start with 'video.', got {key}"
+        video_path = self.all_video_paths[trajectory_id][key]
+        if self.video_backend == "decord" and self.video_reader_cache_size > 0:
+            return self._get_frames_by_timestamps_with_decord_cache(
+                video_path.as_posix(),
+                timestamps,
+            )
+        return get_frames_by_timestamps(
+            video_path.as_posix(),
+            timestamps=timestamps,
+            video_backend=self.video_backend,
+            video_backend_kwargs=self.video_backend_kwargs,
+            fps=self.fps,
+        )
+
+    def _get_frames_by_timestamps_with_decord_cache(
+        self,
+        video_path: str,
+        timestamps: np.ndarray,
+    ) -> np.ndarray:
+        """Reuse decord readers across nearby samples from the same episode."""
+        try:
+            import decord
+        except ImportError as exc:
+            raise ImportError("decord is not available. Install it with: pip install decord") from exc
+
+        cache_key = video_path
+        if cache_key in self._video_reader_cache:
+            video_reader, frame_timestamps = self._video_reader_cache.pop(cache_key)
+            self._video_reader_cache[cache_key] = (video_reader, frame_timestamps)
+        else:
+            video_reader = decord.VideoReader(
+                video_path,
+                **(self.video_backend_kwargs or {}),
+            )
+            frame_timestamps = video_reader.get_frame_timestamp(range(len(video_reader)))
+            self._video_reader_cache[cache_key] = (video_reader, frame_timestamps)
+            while len(self._video_reader_cache) > self.video_reader_cache_size:
+                self._video_reader_cache.popitem(last=False)
+
+        indices = np.abs(frame_timestamps[:, :1] - timestamps).argmin(axis=0)
+        return video_reader.get_batch(indices).asnumpy()
+
+
 class ShardedLeRobotMixtureDataset(LeRobotMixtureDataset, IterableDataset):
     """
     A mixture of multiple datasets. This class samples a single dataset based on the dataset weights and then calls the `__getitem__` method of the sampled dataset.
@@ -1542,7 +1792,32 @@ class ShardedLeRobotMixtureDataset(LeRobotMixtureDataset, IterableDataset):
                 step_data = dataset.get_step_data(trajectory_id, indices)
                 # Skip samples where state or action would be empty
                 if step_data is not None:
-                    yield dataset.transforms(step_data)
+                    transformed_data = dataset.transforms(step_data)
+                    traj_data = getattr(dataset, "curr_traj_data", None)
+                    task_id = None
+                    task_column = None
+                    if traj_data is not None and len(traj_data) > 0:
+                        if "task_index" in traj_data.columns:
+                            task_column = "task_index"
+                        elif "task_id" in traj_data.columns:
+                            task_column = "task_id"
+                    if task_column is not None:
+                        task_row_index = min(max(int(step_index), 0), len(traj_data) - 1)
+                        task_id = traj_data.iloc[task_row_index][task_column]
+                        if isinstance(task_id, np.integer):
+                            task_id = task_id.item()
+                        if isinstance(task_id, float) and np.isnan(task_id):
+                            task_id = None
+                    parquet_path = dataset.all_parquet_paths.get(trajectory_id)
+                    transformed_data["_data_loading_info"] = {
+                        "dataset_index": int(dataset_index),
+                        "dataset_path": dataset.dataset_path.as_posix(),
+                        "parquet_path": parquet_path.as_posix() if parquet_path is not None else None,
+                        "task_id": int(task_id) if task_id is not None else None,
+                        "episode_id": int(trajectory_id),
+                        "step_index": int(step_index),
+                    }
+                    yield transformed_data
 
             # Delete the cached shard and shard start indices to free up memory
             dataset.delete_cached_shard()
@@ -1563,4 +1838,58 @@ class ShardedLeRobotMixtureDataset(LeRobotMixtureDataset, IterableDataset):
         for dataset_idx, _ in self.shards_sample_schedule:
             dataset = self.datasets[dataset_idx]
             total_length += int(dataset.num_steps_per_shard * self.shard_sampling_rate)
+        return total_length
+
+
+class StepShardedLeRobotMixtureDataset(ShardedLeRobotMixtureDataset):
+    """Mixture iterator for step/window-sharded datasets.
+
+    Unlike `ShardedLeRobotMixtureDataset.__iter__`, this iterator does not
+    rebuild and resample steps from full trajectories. Each single-dataset shard
+    contains only sample refs; video decode and transforms happen one sample at
+    a time during yield to avoid materializing a large shard of video tensors.
+    """
+
+    def __iter__(self):
+        if not self.balance_trajectory_weights:
+            raise NotImplementedError(
+                "balance_trajectory_weights=False is not supported. Please use balance_dataset_weights=True instead."
+            )
+
+        self._shards_sample_schedule = self.filter_shards_sample_schedule()
+        self.curr_shard_index = -1
+        self.cache_next_shard()
+        rng = np.random.default_rng(self.seed)
+        for i, (dataset_index, shard_index) in enumerate(self.shards_sample_schedule):
+            self.curr_shard_index += 1
+            assert (
+                i == self.curr_shard_index
+            ), f"Shard index mismatch: {i} != {self.curr_shard_index}"
+            dataset = self.datasets[dataset_index]
+            wait_start = time.time()
+            dataset.finish_cache_shard()
+            wait_end = time.time()
+            print(
+                f"Rank {self.rank}, Worker {self.worker_id}: Wait for step shard refs {shard_index} in dataset {dataset_index} in {wait_end - wait_start:.2f} seconds"
+            )
+            self.cache_next_shard()
+
+            cached_sample_refs = getattr(dataset, "cached_sample_refs", None)
+            assert cached_sample_refs is not None, "Step shard refs are not cached."
+            indices_in_shard = np.arange(len(cached_sample_refs))
+            if self.training:
+                rng.shuffle(indices_in_shard)
+            for index in indices_in_shard:
+                trajectory_id, step_index = cached_sample_refs[index]
+                datapoint = dataset.get_datapoint(int(trajectory_id), int(step_index))
+                if datapoint is not None:
+                    yield datapoint
+
+            dataset.delete_cached_shard()
+
+    def __len__(self) -> int:
+        total_length = 0
+        for dataset_idx, shard_idx in self.shards_sample_schedule:
+            dataset = self.datasets[dataset_idx]
+            total_length += int(dataset.shard_lengths[shard_idx])
         return total_length

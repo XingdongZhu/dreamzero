@@ -1,0 +1,8 @@
+# @package _global_
+# Auto-generated for post-training (single task dataset).
+
+datasets:
+  dualur5e:
+    weight: 1.0
+    paths:
+    - /workspace2/datasets/lerobotv21/DualUR5e/5df79740a10d4784b04975f9af3c558c

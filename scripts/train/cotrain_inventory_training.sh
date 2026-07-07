@@ -49,6 +49,12 @@ if [ -z "${NUM_GPUS:-}" ]; then
 fi
 NUM_GPUS=${NUM_GPUS:-8}
 
+# Distributed launch settings. Defaults keep the original single-node behavior.
+NNODES=${NNODES:-1}
+NODE_RANK=${NODE_RANK:-0}
+MASTER_ADDR=${MASTER_ADDR:-127.0.0.1}
+MASTER_PORT=${MASTER_PORT:-29500}
+
 # Backbone selection: "wan21" (Wan2.1-I2V-14B) or "wan22" (Wan2.2-TI2V-5B)
 BACKBONE=${BACKBONE:-wan22}
 
@@ -87,15 +93,25 @@ case "$BACKBONE" in
 esac
 
 # Training hyperparameters
+SEED=${SEED:-42}
 MAX_STEPS=${MAX_STEPS:-1000000}
-SAVE_STEPS=${SAVE_STEPS:-200}
+SAVE_STEPS=${SAVE_STEPS:-1000}
 SAVE_STRATEGY=${SAVE_STRATEGY:-steps}
 PER_DEVICE_BATCH_SIZE=${PER_DEVICE_BATCH_SIZE:-144}
 TRAIN_ARCHITECTURE=${TRAIN_ARCHITECTURE:-full}
 REPORT_TO=${REPORT_TO:-wandb}
-DATALOADER_NUM_WORKERS=${DATALOADER_NUM_WORKERS:-2}
-RUN_DATE=${RUN_DATE:-$(date +%Y%m%d)}
-WANDB_RUN_NAME=${WANDB_RUN_NAME:-"${RUN_DATE}_BAIHUv20_${INVENTORY}_dreamzero_${BACKBONE}_${TRAIN_ARCHITECTURE}_bs${PER_DEVICE_BATCH_SIZE}_nw${DATALOADER_NUM_WORKERS}"}
+DATALOADER_NUM_WORKERS=${DATALOADER_NUM_WORKERS:-3}
+LOG_DATA_LOADING_INFO=${LOG_DATA_LOADING_INFO:-false}
+USE_STEP_SHARDED_DATALOADER=${USE_STEP_SHARDED_DATALOADER:-false}
+SAMPLES_PER_SHARD=${SAMPLES_PER_SHARD:-32}
+VIDEO_READER_CACHE_SIZE=${VIDEO_READER_CACHE_SIZE:-0}
+if [ "$USE_STEP_SHARDED_DATALOADER" = "true" ]; then
+    DATALOADER_TAG="step_sharded_sps${SAMPLES_PER_SHARD}"
+else
+    DATALOADER_TAG="trajectory_sharded"
+fi
+RUN_DATE=${RUN_DATE:-$(TZ=Asia/Shanghai date +%Y%m%d)} # _%H%M%S
+WANDB_RUN_NAME=${WANDB_RUN_NAME:-"${RUN_DATE}_BAIHUv20_${INVENTORY}_dreamzero_${BACKBONE}_${TRAIN_ARCHITECTURE}_bs${PER_DEVICE_BATCH_SIZE}_nw${DATALOADER_NUM_WORKERS}_${DATALOADER_TAG}"}
 OUTPUT_DIR=${OUTPUT_DIR:-"/models/zxd/checkpoints/${WANDB_RUN_NAME}"}
 
 # Auto-decide whether to save only LoRA weights based on training architecture.
@@ -134,10 +150,17 @@ for tag, cfg in datasets.items():
         if not os.path.isfile(emb):
             bad.append((tag, p))
 if bad:
-    print("ERROR: the following dataset folders are missing meta/embodiment.json")
+    print(f"ERROR: {len(bad)} dataset folder(s) are missing meta/embodiment.json")
     print("       (run scripts/data/convert_lerobot_to_gear.py first)")
-    for tag, p in bad:
-        print(f"  [{tag}] {p}")
+    if os.environ.get("VERBOSE_INVENTORY_CHECK", "false").lower() in ("1", "true", "yes"):
+        for tag, p in bad:
+            print(f"  [{tag}] {p}")
+    else:
+        print("       Set VERBOSE_INVENTORY_CHECK=true to print the full missing-path list.")
+        for tag, p in bad[:10]:
+            print(f"  [{tag}] {p}")
+        if len(bad) > 10:
+            print(f"  ... omitted {len(bad) - 10} more missing path(s)")
     sys.exit(1)
 print(f"Inventory OK: {sum(len(v.get('paths') or []) for v in datasets.values() if v)} dataset folder(s) across {len(datasets)} robot(s).")
 PY
@@ -162,7 +185,39 @@ if [ ! -d "$TOKENIZER_DIR" ] || [ -z "$(ls -A "$TOKENIZER_DIR" 2>/dev/null)" ]; 
     huggingface-cli download google/umt5-xxl --local-dir "$TOKENIZER_DIR"
 fi
 
-torchrun --nproc_per_node $NUM_GPUS --standalone \
+# Full fine-tune: train_architecture=full, save_lora_only=false, ZeRO-2 (+ optional CPU offload)
+DEEPSPEED_CFG=${DEEPSPEED_CFG:-zero2}
+DATALOADER_OVERRIDES=()
+if [ "$USE_STEP_SHARDED_DATALOADER" = "true" ]; then
+    DATALOADER_OVERRIDES+=(
+        'single_dataset_cls=groot.vla.data.dataset.lerobot_sharded.StepShardedLeRobotSubLangSingleActionChunkDatasetDROID'
+        'mixture_dataset_cls=groot.vla.data.dataset.lerobot_sharded.StepShardedLeRobotMixtureDataset.from_mixture_spec'
+        "++train_dataset.dataset_kwargs.samples_per_shard=$SAMPLES_PER_SHARD"
+        "++train_dataset.dataset_kwargs.sample_seed=$SEED"
+        "++train_dataset.dataset_kwargs.video_reader_cache_size=$VIDEO_READER_CACHE_SIZE"
+    )
+fi
+TRANSFORM_OVERRIDES=()
+if [ "$BACKBONE" = "wan22" ]; then
+    TRANSFORM_OVERRIDES+=(
+        "model_specific_transform.composite_output_height=$IMG_RES_H"
+        "model_specific_transform.composite_output_width=320"
+    )
+fi
+
+TORCHRUN_ARGS=(--nproc_per_node "$NUM_GPUS")
+if [ "$NNODES" -gt 1 ]; then
+    TORCHRUN_ARGS+=(
+        --nnodes "$NNODES"
+        --node_rank "$NODE_RANK"
+        --master_addr "$MASTER_ADDR"
+        --master_port "$MASTER_PORT"
+    )
+else
+    TORCHRUN_ARGS+=(--standalone)
+fi
+
+torchrun "${TORCHRUN_ARGS[@]}" \
     groot/vla/experiment/experiment.py \
     report_to=$REPORT_TO \
     data=dreamzero/cotrain_inventory \
@@ -178,9 +233,11 @@ torchrun --nproc_per_node $NUM_GPUS --standalone \
     num_frame_per_block=2 \
     num_action_per_block=24 \
     num_state_per_block=1 \
-    seed=42 \
+    seed=$SEED \
+    training_args.seed=$SEED \
+    train_dataset.mixture_kwargs.seed=$SEED \
     training_args.learning_rate=1e-5 \
-    training_args.deepspeed="groot/vla/configs/deepspeed/zero2.json" \
+    training_args.deepspeed="groot/vla/configs/deepspeed/${DEEPSPEED_CFG}.json" \
     save_steps=$SAVE_STEPS \
     training_args.warmup_ratio=0.05 \
     training_args.run_name=$WANDB_RUN_NAME \
@@ -193,8 +250,9 @@ torchrun --nproc_per_node $NUM_GPUS --standalone \
     bf16=true \
     tf32=true \
     eval_bf16=true \
-    dataloader_pin_memory=true \
+    dataloader_pin_memory=false \
     dataloader_num_workers=$DATALOADER_NUM_WORKERS \
+    ++trainer.log_data_loading_info=$LOG_DATA_LOADING_INFO \
     image_resolution_width=320 \
     image_resolution_height=$IMG_RES_H \
     save_lora_only=$SAVE_LORA_ONLY \
@@ -207,4 +265,6 @@ torchrun --nproc_per_node $NUM_GPUS --standalone \
     tokenizer_path=$TOKENIZER_DIR \
     ++action_head_cfg.config.skip_component_loading=true \
     ++action_head_cfg.config.defer_lora_injection=true \
+    "${DATALOADER_OVERRIDES[@]}" \
+    "${TRANSFORM_OVERRIDES[@]}" \
     "${EXTRA_OVERRIDES[@]}"

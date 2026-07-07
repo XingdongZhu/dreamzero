@@ -40,9 +40,9 @@ set -euo pipefail
 
 SRC=${SRC:-/qinglong_datasets/qinglong/lerobotv21/BAIHU_v2.0}
 REPO=${REPO:-$(cd "$(dirname "$0")/../.." && pwd)}
-DST=${DST:-$REPO/dataset/BAIHU2.0_link}
-DATASETS_YAML=${DATASETS_YAML:-$REPO/datasets.yaml}
-INVENTORY="$REPO/groot/vla/configs/data/dreamzero/inventory/all_robots.yaml"
+DST=${DST:-/models/zxd/dataset/BAIHU2.0_link_test}
+DATASETS_YAML=${DATASETS_YAML:-/dreamzero_openloop_pipeline/dreamzero/dataset_test.yaml}
+INVENTORY="$REPO/groot/vla/configs/data/dreamzero/inventory/all_robots_test.yaml"
 FORCE_REGEN=${FORCE_REGEN:-0}
 N_PARALLEL=${N_PARALLEL:-16}    # parallel workers for mirror + GEAR conversion
 

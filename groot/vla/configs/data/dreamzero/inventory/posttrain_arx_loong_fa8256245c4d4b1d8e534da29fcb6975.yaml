@@ -1,0 +1,8 @@
+# @package _global_
+# Auto-generated for post-training (single task dataset).
+
+datasets:
+  arx_loong:
+    weight: 1.0
+    paths:
+    - /workspace2/datasets/lerobotv21/arx_loong/fa8256245c4d4b1d8e534da29fcb6975

@@ -1,0 +1,8 @@
+# @package _global_
+# Auto-generated for post-training (single task dataset).
+
+datasets:
+  genie1:
+    weight: 1.0
+    paths:
+    - /workspace2/datasets/lerobotv21/Genie1/7c83ac58d0c24ce58ce5d88fd5ae9450

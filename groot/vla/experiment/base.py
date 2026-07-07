@@ -335,6 +335,7 @@ class BaseTrainer(transformers.Trainer):
 
         # Get distributed info
         self.current_step = 0
+        self.log_data_loading_info = kwargs.pop("log_data_loading_info", False)
 
         # Profiling (legacy per-step profiling)
         self.enable_profiling = kwargs.pop("enable_profiling", False)
@@ -385,13 +386,40 @@ class BaseTrainer(transformers.Trainer):
 
         start_time = time.time()
 
+        data_loading_info = inputs.pop("_data_loading_info", None)
+
         with self.timer.with_label("training_step"), profile_context as prof:
             output = super().training_step(model, inputs)
 
         time_taken = time.time() - start_time
-        print(
-            f"Rank {self.global_rank} time taken for training_step {self.current_step}: {time_taken:.2f} seconds"
+        message = (
+            f"Rank {self.global_rank} time taken for training_step "
+            f"{self.current_step}: {time_taken:.2f} seconds"
         )
+        if self.log_data_loading_info and data_loading_info is not None:
+            unique_data_loading_info = []
+            seen_data_loading_info = set()
+            for item in data_loading_info:
+                key = (
+                    item.get("dataset_path"),
+                    item.get("task_id"),
+                    item.get("episode_id"),
+                )
+                if key in seen_data_loading_info:
+                    continue
+                seen_data_loading_info.add(key)
+                unique_data_loading_info.append(
+                    {
+                        "dataset_path": key[0],
+                        "task_id": key[1],
+                        "episode_id": key[2],
+                    }
+                )
+            message += (
+                " | data_loading_unique="
+                f"{json.dumps(unique_data_loading_info, ensure_ascii=False)}"
+            )
+        print(message)
 
         if enable_profile:
             trace_path = f"{self.torch_profile_dir}/trace_rank_{self.global_rank}_step_{self.current_step}.json.gz"
@@ -480,34 +508,106 @@ class BaseTrainer(transformers.Trainer):
         return self.optimizer
 
     def save_model(self, output_dir: Optional[str], _internal_call: bool):
+        """Memory-aware checkpoint save.
 
-        ## save tuned model separately
+        ``accelerate.Accelerator.get_state_dict`` (and the underlying
+        ``deepspeed.checkpoint.utils.clone_tensors_for_torch_save``) clones every
+        parameter to CPU on EVERY rank, even though only ``self.args.should_save``
+        ranks actually need it. For a multi-billion-parameter bf16 backbone (e.g.
+        Wan2.2-TI2V-5B ~ 10 GB / rank) running on 8 GPUs of a single node, that
+        causes an ~80 GB CPU-RAM burst, which OOM-kills DataLoader workers
+        (``RuntimeError: DataLoader worker ... is killed by signal: Killed``)
+        and tears down the whole job mid-checkpoint.
+
+        We therefore:
+          * build the host-side state dict only on ranks that will actually write;
+          * for ZeRO-3 / TP (which need a collective gather) still call
+            ``get_state_dict`` on every rank but drop the tensor map immediately
+            on non-saving ranks;
+          * free the temporary state dict and force a GC pass after save;
+          * synchronize all ranks with a barrier so non-saving ranks don't race
+            ahead while rank 0 is still writing to disk.
+        """
+        import gc
+
+        should_save = bool(self.args.should_save)
+        save_lora_only = bool(getattr(self.base_cfg, "save_lora_only", False))
+
+        # Decide whether we MUST call get_state_dict on every rank.
+        # Only ZeRO-3 / TP require a collective; ZeRO-1/2 keep a full copy of the
+        # weights on every rank, so rank 0 alone can build the state dict.
+        needs_all_rank_gather = False
         if self.is_deepspeed_enabled:
-            state_dict = self.accelerator.get_state_dict(self.deepspeed)
-        else:
-            state_dict = self.model.state_dict()
+            try:
+                ds_cfg = self.accelerator.deepspeed_config or {}
+                zero_stage = int(ds_cfg.get("zero_optimization", {}).get("stage", 0))
+                tp_size = int(
+                    ds_cfg.get("tensor_parallel", {}).get("autotp_size", 0) or 0
+                )
+                needs_all_rank_gather = zero_stage == 3 or tp_size > 1
+            except Exception:
+                # If we can't read the deepspeed config for any reason, fall back
+                # to the safe (but more expensive) all-rank behaviour.
+                needs_all_rank_gather = True
 
-        if self.base_cfg.save_lora_only:
-            # Save only the trainable parameters
-            train_key = [k for k, v in self.model.named_parameters() if v.requires_grad]
-            lora_state_dict = {k: v for k, v in self.model.state_dict().items() if k in train_key}
-            state_dict = lora_state_dict
+        state_dict = None
+        try:
+            if save_lora_only:
+                if should_save:
+                    train_key = {
+                        k for k, v in self.model.named_parameters() if v.requires_grad
+                    }
+                    full_sd = self.model.state_dict()
+                    state_dict = {k: v for k, v in full_sd.items() if k in train_key}
+                    del full_sd
+            elif self.is_deepspeed_enabled:
+                if needs_all_rank_gather:
+                    # All ranks must participate in the gather; only the saving
+                    # rank keeps the result, others drop it immediately to free
+                    # the cloned CPU memory.
+                    gathered = self.accelerator.get_state_dict(self.deepspeed)
+                    if should_save:
+                        state_dict = gathered
+                    else:
+                        del gathered
+                elif should_save:
+                    # ZeRO-1/2: every rank already holds the full bf16 weights,
+                    # so only the saving rank needs to build the host-side dict.
+                    state_dict = self.accelerator.get_state_dict(self.deepspeed)
+            else:
+                if should_save:
+                    state_dict = self.model.state_dict()
 
-        if self.args.should_save:
-            ret = self.model.save_pretrained(output_dir, state_dict=state_dict)
+            ret = None
+            if should_save:
+                ret = self.model.save_pretrained(output_dir, state_dict=state_dict)
 
-            # can separately save the VLM model for downstream evalualtion
-            if self.base_cfg.save_llm:
-                llm_output_dir = os.path.join(output_dir, "llm")
-                self.model.backbone.model.save_pretrained(llm_output_dir)
+                if self.base_cfg.save_llm:
+                    llm_output_dir = os.path.join(output_dir, "llm")
+                    self.model.backbone.model.save_pretrained(llm_output_dir)
 
-            if self.base_cfg.save_value_model:
-                assert hasattr(
-                    self.model.action_head, "value_model"
-                ), f"Value model not found in action head: {type(self.model.action_head)}"
-                value_model_output_dir = os.path.join(output_dir, "value_model")
-                self.model.action_head.value_model.save_pretrained(value_model_output_dir)
+                if self.base_cfg.save_value_model:
+                    assert hasattr(
+                        self.model.action_head, "value_model"
+                    ), f"Value model not found in action head: {type(self.model.action_head)}"
+                    value_model_output_dir = os.path.join(output_dir, "value_model")
+                    self.model.action_head.value_model.save_pretrained(
+                        value_model_output_dir
+                    )
+        finally:
+            # Drop our cloned state dict ASAP and reclaim CPU RAM before training
+            # resumes (DataLoader workers will start prefetching again).
+            if state_dict is not None:
+                del state_dict
+            gc.collect()
 
+            # Make sure non-saving ranks wait for rank 0 to finish writing,
+            # otherwise they may pull the next batch (and OOM the host) while
+            # rank 0 is still flushing tens of GB to disk.
+            if torch.distributed.is_available() and torch.distributed.is_initialized():
+                torch.distributed.barrier()
+
+        if should_save:
             return ret
 
     def train(
